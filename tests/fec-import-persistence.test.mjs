@@ -93,3 +93,26 @@ test('limita o upload do formulário a 4 MB, incluindo a soma dos arquivos',()=>
   {fileName:'fichas.pdf',buffer:twoB,text:questionnaire},
  ]),/total dos documentos excede 4 MB/);
 });
+
+const {summarizeFecForms}=await import(pathToFileURL(join(temp,'fec-document-import.ts')).href);
+const notebook=text=>({...pdf('campo.pdf',text),kind:'monthly_report'});
+test('caderno no campo principal preserva origem privada e separação APS',()=>{
+ const batch=validateFecIntake('2026-10',[notebook('ENTREVISTA DE CAMPO\n'+questionnaire)]);
+ assert.equal(batch.files[0].kind,'questionnaires');
+ assert.equal(batch.forms.length,1);
+ assert.equal(batch.forms[0].sourceSha256,batch.files[0].sha256);
+ assert.equal(batch.forms[0].simulatedOverlap,null);
+ assert.equal(batch.preview.mayCountAsOfficialIndicators,false);
+ assert.ok(!JSON.stringify(batch.forms).includes('Pessoa Exemplo'));
+ assert.equal(summarizeFecForms(batch.forms)[1].mentions.size,0);
+});
+test('não importa silenciosamente cadernos parciais ou ilustrativos',()=>{
+ for(const text of [questionnaire+'\nFICHA DE ENTREVISTA 02\nincompleta',questionnaire+'\nRespostas simuladas'])
+   assert.equal(validateFecIntake('2026-10',[notebook(text)]).forms.length,0);
+});
+test('menção negativa não mede ocorrência e repetição não multiplica fichas',()=>{
+ const q={number:1,question:'Ambiente?',answer:'Não há lixo ou resíduos.'};
+ const result=summarizeFecForms([{code:'A',questions:[q]},{code:'B',questions:[{...q,answer:'Sem opinião'}]}]);
+ assert.deepEqual(result[0].codes,['A','B']);
+ assert.deepEqual(result[0].mentions.get('Resíduos'),['A']);
+});

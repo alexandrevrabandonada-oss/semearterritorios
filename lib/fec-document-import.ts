@@ -177,3 +177,34 @@ export function buildFecImportPreview(documents: FecDocumentPreview[], matchedNa
 }
 /** Mantém identificação pessoal só durante o cruzamento em memória do servidor; NUNCA incluir os nomes no JSON da resposta. */
 export function questionnaireNameKeysInternal(text:string):string[] {return extractQuestionnaires(text).names;}
+
+/** Análise documental privada. Cada ficha contribui no máximo uma vez
+ * por termo e pergunta. A unidade de análise nunca é a pessoa. */
+export function summarizeFecForms(forms: {code:string; questions:FecQuestion[]}[]) {
+  const groups = new Map<string, {question:string; codes:string[]; mentions:Map<string,string[]>}>();
+  const terms = [
+    ["Resíduos", /\b(lixo|residuos?|descarte|entulho)\b/],
+    ["Lixeiras", /\blixeiras?\b/],
+    ["Esgoto", /\besgotos?\b/],
+    ["Ar e fumaça", /\b(fumaca|poeira|poluicao do ar)\b/],
+    ["Água", /\b(agua|rios?|corregos?)\b/],
+    ["Campanhas", /\bcampanhas?\b/],
+  ] as const;
+  for (const form of forms) {
+    for (const {question,answer} of form.questions) {
+      if (!answer.trim()) continue;
+      const key = normalize(question);
+      if (!groups.has(key)) groups.set(key,{question,codes:[],mentions:new Map()});
+      const group = groups.get(key)!;
+      if (!group.codes.includes(form.code)) group.codes.push(form.code);
+      const text = normalize(answer);
+      for (const [term,pattern] of terms) {
+        if (!pattern.test(text)) continue;
+        const sources = group.mentions.get(term) ?? [];
+        if (!sources.includes(form.code)) sources.push(form.code);
+        group.mentions.set(term,sources);
+      }
+    }
+  }
+  return Array.from(groups.values());
+}

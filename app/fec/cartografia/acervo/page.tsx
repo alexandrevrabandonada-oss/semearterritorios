@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useMemo,useState,type FormEvent} from "react";
+import {summarizeFecForms} from "@/lib/fec-document-import";
 import {FecShell} from "@/components/fec/fec-shell";
 
 type Cycle={id:string;title:string;engagement_id:string;owner_id:string;status:string;neighborhood_id:string};
@@ -119,7 +120,7 @@ export default function FecAcervoPage(){
      <input className={field} type="month" value={month} onChange={e=>setMonth(e.target.value)} required/></label>
     <label className="block text-sm font-semibold">Resumo do trabalho
      <textarea className={field} required maxLength={2000} value={summary} onChange={e=>setSummary(e.target.value)}/></label>
-    <label className="block text-sm font-semibold">Relatório principal (PDF ou DOCX)
+    <label className="block text-sm font-semibold">Relatório principal ou caderno de fichas (PDF ou DOCX)
      <input className={field} type="file" accept=".pdf,.docx" required onChange={e=>{const file=e.target.files?.[0]??null;if(validateSelectedFiles([file,questionnairesFile,...attachmentFiles]))setReportFile(file);else{setReportFile(null);e.currentTarget.value="";}}}/></label>
     {reportFile&&<p className="text-xs text-stone-600">Selecionado: {reportFile.name}</p>}
     <label className="block text-sm font-semibold">Fichas (opcional, PDF ou DOCX)
@@ -142,6 +143,15 @@ export default function FecAcervoPage(){
   {detail&&<section id="finalizar" className="rounded-xl border bg-white p-5 space-y-4"><h2 className="font-bold text-lg">3. Finalizar análise</h2>
    <p className="text-sm"><strong>Resumo:</strong> {detail.batch.description||"Não informado"}</p>
    <div className="space-y-2">{detail.documents.map(d=><button key={d.id} type="button" disabled={d.upload_state!=="uploaded"} onClick={()=>openOriginal(d.id)} className="block underline disabled:opacity-50">Abrir {d.source_name}</button>)}</div>
+   {detail.forms.length>0&&<section className="space-y-2 rounded-lg border p-3 text-sm">
+    <h3 className="font-bold">Leitura documental · {detail.forms.length} fichas FEC</h3>
+    <p>Confira as respostas por pergunta. Cada termo conta uma vez por ficha, inclusive em negativas. Uma ficha pode mencionar vários temas. As menções não medem prevalência, exposição ou causalidade e ficam separadas das escutas APS.</p>
+    {summarizeFecForms(detail.forms).map(group=><details key={group.question} className="border-t py-2">
+      <summary className="cursor-pointer font-semibold">{group.question} · {group.codes.length} de {detail.forms.length} fichas com texto</summary>
+      {group.mentions.size===0&&<p>Sem termos do vocabulário identificados. Confira as respostas no original.</p>}
+      {Array.from(group.mentions,([term,codes])=><p key={term} className="my-2 break-words"><strong>{term} · {codes.length}/{group.codes.length}</strong> — {codes.join(", ")}</p>)}
+    </details>)}
+   </section>}
    {detail.activities.length>0&&<div className="text-sm"><strong>Atividades cadastradas no território</strong>{detail.activities.map(a=><p key={a.id}>{a.activity_date}: {a.objective} · {a.status==="approved"?"aprovada":a.status==="submitted"?"aguardando revisão":"em elaboração"}</p>)}{detail.activitiesTruncated&&<p>Exibindo as 100 atividades mais recentes.</p>}</div>}
    {(detail.batch.suggestions?.activities?.length??0)>0&&<div className="text-sm"><strong>Atividades sugeridas pelo documento — conferir</strong>{detail.batch.suggestions?.activities?.map((a,i)=><p key={i}>{a.date}: {a.description}</p>)}</div>}
    {(detail.batch.suggestions?.warnings?.length??0)>0&&<div className="rounded-lg bg-amber-50 p-3 text-sm"><strong>Pontos para conferir</strong>{detail.batch.suggestions?.warnings?.map((w,i)=><p key={i}>{w}</p>)}</div>}

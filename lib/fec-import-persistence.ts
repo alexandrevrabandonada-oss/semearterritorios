@@ -76,7 +76,24 @@ export function validateFecIntake(month: string, inputs: IntakeInput[]): Validat
     if (digests.has(sha256)) throw new Error("Os arquivos recebidos são idênticos.");
     digests.add(sha256);
     const parsed = parseFecDocument(input.text, filename, sha256, input.kind);
-    if (input.kind) parsed.kind = input.kind;
+    // O campo principal também recebe cadernos de fichas. Manter um único
+    // original do tipo aceito pela política de escrita de fec_import_forms.
+    const headers = input.text.match(/^\s*FICHA DE ENTREVISTA\b/gim)?.length ?? 0;
+    if (input.kind === "monthly_report" && headers) {
+      const notebook = /^\s*(?:ENTREVISTA DE CAMPO[^\n]*\n\s*)?FICHA DE ENTREVISTA\s+\d+/i.test(input.text);
+      if (notebook && !/simulad|ilustrativ|relat[óo]rio de trabalho de campo|registro cronol[óo]gico/i.test(input.text)) {
+        if (inputs.some(item => item.kind === "questionnaires"))
+          throw new Error("O relatório principal já contém fichas. Envie um caderno por vez.");
+        parsed.kind = "questionnaires";
+        parsed.warnings.push("Caderno de campo recebido como relatório FEC. Confira o mês e o ciclo selecionados. A localidade da ficha não determina residência.");
+      } else {
+        parsed.warnings.push("Há fichas em um relatório misto ou ilustrativo. Confira o original antes de enviar as fichas separadamente.");
+      }
+    }
+    if (parsed.kind === "questionnaires" && headers !== parsed.questionnaires.length) {
+      parsed.questionnaires = [];
+      parsed.warnings.push("A extração não cobre todas as fichas. Confira o original completo.");
+    }
     if (parsed.kind === "unrecognized") { parsed.kind="monthly_report"; parsed.warnings.push("Documento recebido para conferência; a extração é sugestão e não comprova atividades ou entrevistas."); }
     if (parsed.kind === "questionnaires" && !parsed.questionnaires.length) {
       if (!input.kind) parsed.kind = "monthly_report";
