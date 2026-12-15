@@ -64,30 +64,10 @@ export default function FecCartografiaPage() {
   return (
     <FecShell>
       <section className="pb-12">
-        <header className="rounded-[2rem] border border-white/80 bg-white/90 px-6 py-7 shadow-soft">
-          <p className="text-xs font-bold uppercase tracking-[0.19em] text-semear-earth">
-            Frente técnica FEC · Versão de teste
-          </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-semear-green">
-            Cartografia social e diagnóstico participativo
-          </h1>
-          <p className="mt-3 max-w-4xl text-sm leading-7 text-stone-700">
-            Protocolo orientado para o profissional contratado diretamente pela
-            FEC. As oficinas e mapas desta frente possuem origem e entregas
-            próprias; não substituem as bancas de escuta, rodas de conversa e
-            mobilização executadas pela APS.
-          </p>
-          <div
-            role="status"
-            className="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950"
-          >
-            <strong>Prévia sem salvamento:</strong> esta tela organiza uma
-            minuta apenas na memória do navegador. Não envia nem salva dados no
-            SEMEAR, não substitui o relatório contratual da FEC e não deve
-            receber nomes, endereços pessoais, contatos ou fotografias
-            identificáveis. Copie o texto antes de sair. Ainda não existe
-            vínculo com ciclos e produtos oficiais.
-          </div>
+        <header className="space-y-3">
+          <h1 className="text-2xl font-bold text-semear-green">Minuta local</h1>
+          <p className="text-sm">Organize um rascunho de cartografia social. Para salvar uma versão oficial de trabalho, abra o <Link className="font-semibold underline" href="/fec/cartografia#mensal">relatório mensal</Link>.</p>
+          <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">Copie o texto antes de sair. Esta prévia não é salva. Evite nomes, endereços, contatos e imagens identificáveis.</p>
           <div className="mt-4 flex flex-wrap gap-3 text-sm font-semibold">
             <Link
               className="text-semear-green underline underline-offset-4"

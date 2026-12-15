@@ -197,12 +197,11 @@ export function FecMonthlyWorkspace({
         id="fec-monthly-title"
         className="text-xl font-semibold text-semear-green"
       >
-        Relatório técnico mensal individual FEC
+        Relatório mensal
       </h2>
       <p className="mt-3 text-sm leading-6">
-        Cada versão preserva suas fontes e indicadores. A aprovação é técnica e
-        não substitui o aceite financeiro da FEC ou a curadoria pública do
-        projeto.
+        Escolha o mês e confira as atividades e fontes antes de enviar para revisão.
+        Cada versão fica registrada. A aprovação técnica não autoriza pagamento nem publicação.
       </p>
       <label className="mt-4 block text-sm font-semibold">
         Mês de referência
@@ -551,7 +550,7 @@ export function FecMonthlyWorkspace({
               ))}
               {view.record.snapshot.activities.map((a) => (
                 <p key={a.id} className="break-words">
-                  {a.activity_date.slice(0, 10)} · {a.objective} · {a.status}
+                  {a.activity_date.slice(0, 10)} · {a.objective} · {statusLabels[a.status] ?? a.status}
                   <br />
                   Atividade {a.id}
                 </p>

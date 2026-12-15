@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useMemo,useState,type FormEvent} from "react";
+import {useCallback,useEffect,useMemo,useState,type FormEvent} from "react";
 import {summarizeFecForms} from "@/lib/fec-document-import";
 import {FecShell} from "@/components/fec/fec-shell";
 
@@ -21,6 +21,18 @@ async function requestJson<T>(url:string,options?:RequestInit):Promise<T>{
  return json as T;
 }
 export default function FecAcervoPage(){
+ const [mode,setMode]=useState<"enviar"|"conferir">("enviar");
+ const [uploadKey,setUploadKey]=useState(0);
+ function changeMode(next:"enviar"|"conferir"){
+  setMode(next);
+  window.history.replaceState(null,"","#"+next);
+  document.getElementById("fec-titulo")?.focus();
+ }
+ function switchForm(id:string){
+  setSelectedForm(id);setReason("");setDecision("proof_requested");setEvidence("");
+  setEvidenceFile(null);setExplanation("");setFieldDate("");setInterviewerRef("");
+  setEvidenceMethod("");setEvidenceOrigin("");setEvidenceLocation("");setConfirmed(false);setReconciled(false);
+ }
  const [catalog,setCatalog]=useState<Catalog|null>(null);
  const [cycleId,setCycleId]=useState("");
  const [month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
@@ -61,15 +73,31 @@ export default function FecAcervoPage(){
  const [consultId,setConsultId]=useState("");
  const scopes=catalog?.scopes.filter(s=>s.status==="active")??[];
  const editable=catalog?.cycles.filter(c=>c.owner_id===catalog.userId&&["draft","needs_changes"].includes(c.status)&&scopes.some(s=>s.id===c.engagement_id))??[];
- function selectCycle(id:string){
+ const selectCycle=useCallback((id:string)=>{
   setCycleId(id);setConsultId(id);setBatches([]);setDetail(null);setCreating(false);
- }
- async function loadCatalog(){
-  setCatalogError("");
-  try{setCatalog(await requestJson<Catalog>("/api/fec/catalog"));}
-  catch(e){setCatalogError(e instanceof Error?e.message:"Catálogo indisponível.");}
- }
- useEffect(()=>{void loadCatalog();},[]);
+ },[]);
+ const loadCatalog=useCallback(async(initial=false)=>{
+  setCatalogError("");setBusy(true);
+  try{
+   const next=await requestJson<Catalog>("/api/fec/catalog");
+   setCatalog(next);
+   if(initial){
+    const requested=new URLSearchParams(window.location.search).get("ciclo");
+    const mine=next.cycles.filter(c=>c.owner_id===next.userId&&["draft","needs_changes"].includes(c.status)&&next.scopes.some(s=>s.id===c.engagement_id&&s.status==="active"));
+    const chosen=requested?mine.find(c=>c.id===requested):mine.length===1?mine[0]:null;
+    if(chosen)selectCycle(chosen.id);
+    else if(requested&&next.cycles.some(c=>c.id===requested))setConsultId(requested);
+    else if(next.cycles.length===1)setConsultId(next.cycles[0].id);
+   }
+  }
+  catch(e){setCatalogError(e instanceof Error?e.message:"Catálogo indisponível.");}finally{setBusy(false);}
+ },[selectCycle]);
+ useEffect(()=>{
+  const sync=()=>setMode(["#conferir","#finalizar"].includes(window.location.hash)?"conferir":"enviar");
+  sync();window.addEventListener("hashchange",sync);
+  return ()=>window.removeEventListener("hashchange",sync);
+ },[]);
+ useEffect(()=>{void loadCatalog(true);},[loadCatalog]);
  async function createWork(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   if(busy||!catalog)return;
@@ -91,15 +119,19 @@ export default function FecAcervoPage(){
  const currentEvidence=detail?.responses.find(r=>r.form_id===selectedForm&&r.request_review_id===currentReview?.id&&r.upload_state==="uploaded");
  const isOwner=Boolean(catalog&&detail&&catalog.userId===detail.batch.owner_id);
  const isSupervisor=Boolean(catalog?.permissions.canReview&&detail&&detail.batch.owner_id!==catalog.userId);
- async function listBatches(id=cycleId){setError("");setInfo("");try{
+ async function listBatches(id=cycleId){setError("");setInfo("");setBusy(true);setBatches([]);setDetail(null);try{
   const data=await requestJson<{batches:Batch[]}>(`/api/fec/import-batches?cycleId=${encodeURIComponent(id)}`);
   setBatches(data.batches);setDetail(null);if(!data.batches.length)setInfo("Nenhum relatório recebido para este trabalho.");
- }catch(e){setError(e instanceof Error?e.message:String(e));}}
+ }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
  async function openBatch(id:string){setBusy(true);setError("");try{
   const data=await requestJson<Detail>(`/api/fec/import-batches?batchId=${encodeURIComponent(id)}`);
-  setDetail(data);setSelectedForm(data.forms[0]?.id??"");setReason("");setDecision("proof_requested");
+  setDetail(data);
+  switchForm(data.forms.find(f=>f.id===selectedForm)?.id??data.forms[0]?.id??"");
+  setReportReason("");setReportDecision("document_checked");
+  requestAnimationFrame(()=>document.getElementById("finalizar")?.focus());
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
  async function upload(event:FormEvent){event.preventDefault();setError("");setInfo("");
+  if(busy)return;
   if(!reportFile||!editable.some(c=>c.id===cycleId)||creating){setError("Escolha um ciclo e o relatório principal.");return;}
   if(!validateSelectedFiles([reportFile,questionnairesFile,...attachmentFiles]))return;
   const data=new FormData();data.set("cycleId",cycleId);data.set("month",month);data.set("description",summary);
@@ -108,7 +140,9 @@ export default function FecAcervoPage(){
   for(const file of attachmentFiles)data.append("attachments",file);
   setBusy(true);try{
    const result=await requestJson<{batchId:string;documentaryForms:number;simulatedExampleOverlaps:number}>("/api/fec/import-batches",{method:"POST",body:data});
-   setConsultId(cycleId);await listBatches(cycleId);await openBatch(result.batchId);
+   setConsultId(cycleId);setBatches([]);setDetail(null);
+   setSummary("");setReportFile(null);setQuestionnairesFile(null);setAttachmentFiles([]);
+   setUploadKey(k=>k+1);changeMode("conferir");await openBatch(result.batchId);
    setInfo(`Relatório enviado. ${result.documentaryForms} ficha(s) identificadas e ${result.simulatedExampleOverlaps} alerta(s) para conferência. Nenhum indicador foi atualizado.`);
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
  }
@@ -132,14 +166,21 @@ export default function FecAcervoPage(){
   const id=detail.batch.id;await openBatch(id);setReportReason("");setInfo(reportDecision==="document_checked"?"Relatório conferido. Isso não comprova entrevistas individuais.":"Pedido de ajustes registrado.");
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
  function openOriginal(id:string){setError("");window.open(`/api/fec/import-documents?id=${encodeURIComponent(id)}`,"_blank","noopener,noreferrer");}
- return <FecShell><div className="space-y-6">
-  <header><h1 className="text-2xl font-bold text-semear-green">Relatórios FEC</h1>
-   <p className="mt-2 text-sm text-stone-700">Envie seu relatório, confira o conteúdo e registre a análise. Os arquivos ficam privados.</p></header>
+ return <FecShell><div className="mx-auto max-w-2xl space-y-4">
+  <header className="flex flex-wrap items-center justify-between gap-2">
+   <h1 id="fec-titulo" tabIndex={-1} className="text-2xl font-bold text-semear-green">Relatórios FEC</h1>
+   <a className="text-sm font-semibold text-semear-green underline" href="/fec/cartografia#mensal">Relatório mensal</a>
+  </header>
+  <div className="grid grid-cols-2 rounded-xl bg-stone-200 p-1" role="group" aria-label="Tarefa">
+   {(["enviar","conferir"] as const).map(item=><button key={item} type="button" disabled={busy} aria-pressed={mode===item} onClick={()=>{if(item===mode)return;setError("");setInfo("");changeMode(item);if(item==="conferir"&&consultId&&!detail)void listBatches(consultId);}}
+    className={"rounded-lg px-2 py-2 text-sm font-semibold "+(mode===item?"bg-white text-semear-green shadow-sm":"text-stone-700")}>{item==="enviar"?"Enviar relatório":"Conferir envios"}</button>)}
+  </div>
+  {catalogError&&<div role="alert">{catalogError} <button type="button" className="underline" onClick={()=>void loadCatalog(!catalog)}>Tentar novamente</button></div>}
   {error&&<div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">{error}</div>}
   {info&&<div role="status" className="rounded-lg border border-stone-200 bg-white p-3 text-sm">{info}</div>}
-  <section id="enviar" className="rounded-xl border bg-white p-5 space-y-4">
-   <h2 className="text-lg font-bold">1. Enviar relatório</h2>
-   {catalogError?<p role="alert">{catalogError}</p>:!catalog&&<p role="status">Carregando trabalhos…</p>}
+  <section hidden={mode!=="enviar"} id="enviar" className="rounded-xl border bg-white p-5 space-y-4">
+   <h2 className="text-lg font-bold">Seu trabalho</h2>
+   {!catalogError&&!catalog&&<p role="status">Carregando trabalhos…</p>}
    {catalog&&(!scopes.length||!catalog.neighborhoods.length)?<p role="alert">Falta uma frente ativa ou um bairro disponível. Consulte a coordenação FEC.</p>:catalog&&<>
     {editable.length>0?<label className="block text-sm font-semibold">Território e trabalho
      <select className={field} value={cycleId} disabled={busy} onChange={e=>selectCycle(e.target.value)}>
@@ -155,37 +196,42 @@ export default function FecAcervoPage(){
      <button disabled={busy} className="rounded-lg bg-semear-green text-white px-4 py-3">Criar e selecionar trabalho</button>
     </form>}
    </>}
-   <button type="button" className="text-sm underline" disabled={busy} onClick={()=>void loadCatalog()}>Atualizar lista de trabalhos</button>
-   <form onSubmit={upload} className="space-y-4">
+   <button type="button" className="ml-3 text-sm text-stone-600 underline" disabled={busy} onClick={()=>void loadCatalog()}>Atualizar lista</button>
+   <form key={uploadKey} onSubmit={upload} className="space-y-4">
     <label className="block text-sm font-semibold">Mês de referência
      <input className={field} type="month" value={month} onChange={e=>setMonth(e.target.value)} required/></label>
-    <label className="block text-sm font-semibold">Resumo do trabalho
-     <textarea className={field} required maxLength={2000} value={summary} onChange={e=>setSummary(e.target.value)}/></label>
+    <label className="block text-sm font-semibold">Resumo do trabalho (opcional)
+     <textarea className={field} rows={2} placeholder="Descreva brevemente a atividade" maxLength={2000} value={summary} onChange={e=>setSummary(e.target.value)}/></label>
     <label className="block text-sm font-semibold">Relatório principal ou caderno de fichas (PDF ou DOCX)
      <input className={field} type="file" accept=".pdf,.docx" required onChange={e=>{const file=e.target.files?.[0]??null;if(validateSelectedFiles([file,questionnairesFile,...attachmentFiles]))setReportFile(file);else{setReportFile(null);e.currentTarget.value="";}}}/></label>
     {reportFile&&<p className="text-xs text-stone-600">Selecionado: {reportFile.name}</p>}
+    <details><summary className="text-sm font-semibold text-semear-green">Adicionar fichas ou anexos ({attachmentFiles.length+Number(!!questionnairesFile)})</summary>
     <label className="block text-sm font-semibold">Fichas (opcional, PDF ou DOCX)
      <input className={field} type="file" accept=".pdf,.docx" onChange={e=>{const file=e.target.files?.[0]??null;if(validateSelectedFiles([reportFile,file,...attachmentFiles]))setQuestionnairesFile(file);else{setQuestionnairesFile(null);e.currentTarget.value="";}}}/></label>
     {questionnairesFile&&<p className="text-xs text-stone-600">Fichas selecionadas: {questionnairesFile.name}</p>}
     <label className="block text-sm font-semibold">Outros anexos autorizados (até 4 arquivos PDF/DOCX)
      <input className={field} type="file" accept=".pdf,.docx" multiple onChange={e=>{const files=Array.from(e.target.files??[]);if(files.length>4){setError("Envie até quatro anexos complementares.");setAttachmentFiles([]);e.currentTarget.value="";return;}if(validateSelectedFiles([reportFile,questionnairesFile,...files]))setAttachmentFiles(files);else{setAttachmentFiles([]);e.currentTarget.value="";}}}/></label>
     {attachmentFiles.length>0&&<p className="text-xs text-stone-600">Anexos selecionados: {attachmentFiles.map(file=>file.name).join(", ")}</p>}
-    <p className="text-xs text-stone-600">Limite total: 4 MB por envio. Anexos complementares ficam privados e não são extraídos automaticamente.</p>
+    </details>
+    <p className="text-sm text-stone-600">Até 4 MB no total. Arquivos privados. Anexos complementares ficam apenas para consulta.</p>
+    {!activeCycle||creating?<p className="text-sm">Crie ou selecione um trabalho para enviar.</p>:null}
     <div className="flex gap-3 flex-wrap">
-     <button type="submit" disabled={busy||creating||!activeCycle||!editable.some(c=>c.id===cycleId)||!reportFile} className="rounded-lg bg-semear-green px-4 py-2 text-white font-semibold disabled:opacity-50">{busy?"Enviando…":"Enviar relatório"}</button>
+     <button type="submit" disabled={busy||creating||!activeCycle||!editable.some(c=>c.id===cycleId)||!reportFile} className="rounded-lg bg-semear-green px-4 py-2 text-white font-semibold disabled:opacity-50">{busy?"Aguarde…":"Enviar e conferir"}</button>
 
     </div>
    </form>
    <p className="text-xs text-stone-600">Você não precisa cadastrar fichas individualmente. O conteúdo extraído será apresentado para conferência.</p>
   </section>
-  <section id="conferir" className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-bold">2. Conferir relatório</h2><p className="text-sm">Consulte também trabalhos de outros profissionais para revisão.</p>
-   {catalog&&catalog.cycles.length>0?<label className="block text-sm">Trabalho para consulta<select className={field} value={consultId} disabled={busy} onChange={e=>{setConsultId(e.target.value);setBatches([]);setDetail(null);}}>
+  <div hidden={mode!=="conferir"} className="space-y-4">
+  <section id="conferir" className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-bold">Relatórios recebidos</h2><p className="text-sm">Consulte também trabalhos de outros profissionais para revisão.</p>
+   {catalog&&catalog.cycles.length>0?<label className="block text-sm">Trabalho para consulta<select className={field} value={consultId} disabled={busy} onChange={e=>{setConsultId(e.target.value);setBatches([]);setDetail(null);if(e.target.value)void listBatches(e.target.value);}}>
     <option value="">Escolha o trabalho</option>{catalog.cycles.map(c=><option key={c.id} value={c.id}>{catalog.neighborhoods.find(n=>n.id===c.neighborhood_id)?.name} · {c.title}</option>)}</select></label>:catalog&&<p>Nenhum trabalho disponível para consulta.</p>}
    <button type="button" disabled={!consultId||busy} onClick={()=>listBatches(consultId)} className="rounded-lg border px-4 py-2 disabled:opacity-50">Ver relatórios</button>
-   {batches.map(b=><button key={b.id} type="button" onClick={()=>openBatch(b.id)} className="block w-full rounded-lg border p-3 text-left text-sm hover:bg-stone-50"><strong>{b.reference_month.slice(0,7)}</strong> · recebido em {new Date(b.created_at).toLocaleDateString("pt-BR")} · <span className="underline">abrir conferência</span></button>)}
+   {batches.map(b=><button key={b.id} type="button" disabled={busy} onClick={()=>{setInfo("");void openBatch(b.id);}} className="block w-full rounded-lg border p-3 text-left text-sm hover:bg-stone-50"><strong>{b.reference_month.slice(0,7)}</strong> · recebido em {new Date(b.created_at).toLocaleDateString("pt-BR")} · <span className="underline">abrir conferência</span></button>)}
   </section>
-  {!detail&&<p id="finalizar" className="text-sm">Para finalizar a análise, abra um relatório na etapa 2. A revisão exige outro profissional.</p>}
-  {detail&&<section id="finalizar" className="rounded-xl border bg-white p-5 space-y-4"><h2 className="font-bold text-lg">3. Finalizar análise</h2>
+  {!detail&&<p id="finalizar" className="text-sm">Abra um envio para conferir os dados. A análise deve ser registrada por outro profissional.</p>}
+  {detail&&<section tabIndex={-1} id="finalizar" className="rounded-xl border bg-white p-5 space-y-4"><h2 className="font-bold text-lg">Conferência · {detail.batch.reference_month.slice(0,7)}</h2>
+   {isOwner&&<p className="rounded-lg bg-green-50 p-3 text-sm">Este envio é seu. Confira a extração abaixo. A revisão cabe a outro profissional.</p>}
    <p className="text-sm"><strong>Resumo:</strong> {detail.batch.description||"Não informado"}</p>
    <div className="space-y-2">{detail.documents.map(d=><button key={d.id} type="button" disabled={d.upload_state!=="uploaded"} onClick={()=>openOriginal(d.id)} className="block underline disabled:opacity-50">Abrir {d.source_name}</button>)}</div>
    {detail.forms.length>0&&<section className="space-y-2 rounded-lg border p-3 text-sm">
@@ -209,8 +255,8 @@ export default function FecAcervoPage(){
    <p className="text-sm font-semibold">Entrevistas oficialmente verificadas: não determinadas. Pessoas únicas: não determinadas.</p>
    <div className="space-y-2">{detail.documents.map(d=><div key={d.id} className="flex gap-3 flex-wrap items-center rounded-lg border p-3 text-sm"><strong>{d.kind==="questionnaires"?"Fichas":d.kind==="supporting"?"Anexo":"Relatório"}</strong><span>{d.source_name}</span><span>{d.upload_state==="uploaded"?"Armazenado":"Pendente de reconciliação"}</span><button type="button" onClick={()=>openOriginal(d.id)} disabled={d.upload_state!=="uploaded"} className="underline disabled:opacity-50">Ver original privado</button></div>)}</div>
    {detail.forms.length>0&&<div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)]">
-    <nav aria-label="Fichas documentais" className="space-y-2 max-h-[600px] overflow-y-auto">{detail.forms.map(f=>{const r=detail.reviews.find(x=>x.form_id===f.id);return <button type="button" key={f.id} onClick={()=>{setSelectedForm(f.id);setReason("");setDecision("proof_requested");}} className={`w-full rounded-lg border p-3 text-left text-sm ${current?.id===f.id?"bg-stone-100":""}`}><strong>{f.code}</strong><span className="block">{f.locality}</span><span className="block text-xs">{f.simulated_overlap===true?"Coincide com simulação":f.simulated_overlap===null?"Comparação indisponível":"Pendente de prova"}</span><span className="block text-xs">{r?.decision??"Sem revisão"}</span></button>})}</nav>
-    {current&&<div className="space-y-4"><h3 className="font-bold">{current.code} · {current.locality}</h3>
+    <nav aria-label="Fichas documentais" className="space-y-2 max-h-[600px] overflow-y-auto">{detail.forms.map(f=>{const r=detail.reviews.find(x=>x.form_id===f.id);return <button type="button" key={f.id} onClick={()=>{switchForm(f.id);}} className={`w-full rounded-lg border p-3 text-left text-sm ${current?.id===f.id?"bg-stone-100":""}`}><strong>{f.code}</strong><span className="block">{f.locality}</span><span className="block text-xs">{f.simulated_overlap===true?"Coincide com simulação":f.simulated_overlap===null?"Comparação indisponível":"Pendente de prova"}</span><span className="block text-xs">{r?.decision??"Sem revisão"}</span></button>})}</nav>
+    {current&&<div key={current.id} className="space-y-4"><h3 className="font-bold">{current.code} · {current.locality}</h3>
      <p className="text-sm">{current.simulated_overlap===true?"Alerta: exemplo simulado coincide com esta ficha; vedada atestação automática.":current.simulated_overlap===null?"Sem relatório comparável: não é possível descartar simulação.":"Sem coincidência identificada; autenticidade continua não demonstrada."}</p>
      <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold text-sm">Mostrar respostas registradas no documento (acesso privado)</summary><p className="mt-2 text-xs text-stone-600">O texto pode ser resumo ou paráfrase do relatório, não transcrição literal de fala.</p><ol className="list-decimal pl-5 mt-3 space-y-2 text-sm">{current.questions.map(q=><li key={q.number}><strong>{q.question}</strong><p>{q.answer}</p></li>)}</ol></details>
      <div className="text-xs text-stone-600">Páginas: {current.source_pages.length?current.source_pages.join(", "):"não extraídas; conferir original"}</div>
@@ -247,5 +293,5 @@ export default function FecAcervoPage(){
     </div>}
    </div>}
   </section></details>}
- </div></FecShell>;
+ </div></div></FecShell>;
 }

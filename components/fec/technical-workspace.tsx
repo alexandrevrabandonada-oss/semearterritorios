@@ -149,6 +149,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
     [fieldNotes, setFieldNotes] = useState(""),
     [results, setResults] = useState("");
   const [knowledge, setKnowledge] = useState<KnowledgeDraft>(blankKnowledge);
+  useEffect(()=>{if(window.location.hash==="#mensal") setTab("monthly");},[]);
   const [monthlyDirty, setMonthlyDirty] = useState(false);
   const [territoryId, setTerritoryId] = useState(""),
     [territorial, setTerritorial] = useState<{
@@ -419,25 +420,15 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
     }));
   return (
     <div className="pb-12">
-      <header className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-7">
-        <p className="text-xs font-bold uppercase tracking-widest text-semear-earth">
-          Frente técnica FEC · Cartografia social
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold text-semear-green">
-          Conhecimento territorial
-        </h1>
-        <p className="mt-3 max-w-3xl text-sm leading-6">
-          Ciclos, oficinas, mapas e diagnósticos do profissional contratado por
-          aditivo FEC. Cada contribuição preserva autoria, método e fontes. A
-          leitura territorial reúne referências das frentes do projeto.
-        </p>
-        <Link
-          href="/fec/cartografia/minuta"
-          className="mt-3 inline-block text-sm text-semear-green underline"
-        >
-          Abrir protocolo de minuta local
-        </Link>
+      <header>
+        <h1 className="text-2xl font-bold text-semear-green">Trabalhos de campo</h1>
+        <p className="mt-1 text-sm text-stone-700">Cada trabalho reúne as atividades e os resultados de um ciclo territorial.</p>
+        <div className="mt-4 flex flex-wrap gap-2 text-sm font-semibold">
+          <Link href={cycleId ? "/fec/cartografia/acervo?ciclo="+encodeURIComponent(cycleId) : "/fec/cartografia/acervo"} className="rounded-lg bg-semear-green px-4 py-3 text-white">Enviar relatório</Link>
+          <Link href={cycleId ? "/fec/cartografia/acervo?ciclo="+encodeURIComponent(cycleId)+"#conferir" : "/fec/cartografia/acervo#conferir"} className="rounded-lg border bg-white px-4 py-3 text-semear-green">Conferir envios</Link>
+        </div>
       </header>
+
       {!enabled ? (
         <div
           role="status"
@@ -452,16 +443,16 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
           <div
             role="status"
             aria-live="polite"
-            className="my-4 min-h-6 break-words text-sm text-stone-800"
+            className="my-3 empty:hidden break-words text-sm text-stone-800"
           >
             {busy ? "Salvando ou consultando…" : message}
           </div>
           {catalog && (
             <>
               <label className={label}>
-                Ciclo em consulta
+                Trabalho em consulta
                 <select
-                  aria-label="Ciclo em consulta"
+                  aria-label="Trabalho em consulta"
                   className={control}
                   value={cycleId}
                   onChange={(e) => {
@@ -475,14 +466,14 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                     setCycleId(e.target.value);
                   }}
                 >
-                  <option value="">Escolha um ciclo</option>
+                  <option value="">Escolha um trabalho</option>
                   {catalog.cycles.map((c) => (
                     <option value={c.id} key={c.id}>
                       {c.title} ·{" "}
                       {catalog.neighborhoods.find(
                         (n) => n.id === c.neighborhood_id,
                       )?.name ?? c.neighborhood_id}{" "}
-                      · {c.status}
+                      · {statusText(c.status)}
                     </option>
                   ))}
                 </select>
@@ -492,11 +483,11 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                 className="mt-4 flex flex-wrap gap-2"
               >
                 {[
-                  ["cycles", "Ciclos"],
+                  ["cycles", "Meu trabalho"],
                   ["activities", "Atividades"],
                   ["knowledge", "Produtos e evidências"],
                   ["monthly", "Relatório mensal"],
-                  ["territory", "Leitura por território"],
+                  ["territory", "Visão do território"],
                 ].map(([id, text]) => (
                   <button
                     type="button"
@@ -524,6 +515,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                   </button>
                 ))}
               </nav>
+              {!cycle && ["activities","knowledge","monthly"].includes(tab) && <p role="status" className="mt-4 rounded-xl border bg-white p-4">Selecione um trabalho acima ou abra “Meu trabalho” para criar o primeiro ciclo.</p>}
               {supervisor &&
                 ["cycles", "activities", "knowledge"].includes(tab) && (
                   <Box title="Observação da supervisão">
@@ -539,12 +531,12 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                   </Box>
                 )}
               {tab === "cycles" && (
-                <Box title="Ciclo técnico territorial">
+                <Box title="Trabalho e território">
                   {cycle && (
                     <article className="mb-5 rounded-xl bg-stone-50 p-4">
                       <h3 className="font-semibold">{cycle.title}</h3>
                       <p className="mt-2 text-sm">
-                        Responsável: {cycle.owner_id}
+                        Responsável: {own ? "Você" : "Outro profissional"}
                         <br />
                         Aditivo:{" "}
                         {
@@ -553,7 +545,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                           )?.contract_reference ?? "Referência contratual pendente (não confirmada)"
                         }
                         <br />
-                        Etapa: {cycle.stage} · Revisão: {cycle.status}
+                        Etapa: {statusText(cycle.stage)} · Revisão: {statusText(cycle.status)}
                       </p>
                       <p className="mt-2 text-sm">{cycle.guiding_question}</p>
                       {decisions("cycle", cycle.id, cycle.status)}
@@ -723,7 +715,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                         {a.activity_date} · {a.objective}
                       </h3>
                       <p className="mt-2 text-sm">
-                        {a.activity_type} · {a.status} ·{" "}
+                        {a.activity_type} · {statusText(a.status)} ·{" "}
                         {a.participation_kind === "not_recorded"
                           ? "Participação não registrada"
                           : `${a.participation_count} participações (${a.participation_kind})`}
@@ -925,7 +917,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                         {knowledgeLabels[r.kind]} · {r.title} · v{r.version}
                       </h3>
                       <p className="mt-2 text-sm">
-                        Revisão: {r.status} · Validação comunitária:{" "}
+                        Revisão: {statusText(r.status)} · Validação comunitária:{" "}
                         {r.community_status}
                         {r.kind === "proposal"
                           ? " · Encaminhamento: " + r.proposal_status
@@ -1112,7 +1104,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                                 )
                               }
                             />
-                            {a.activity_date} · {a.objective} ({a.status})
+                            {a.activity_date} · {a.objective} ({statusText(a.status)})
                           </label>
                         ))}
                         {!activities.length && (
@@ -1316,7 +1308,7 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
                       {territorial.knowledge.map((r) => (
                         <p key={r.id}>
                           {knowledgeLabels[r.kind]}: {r.title} · v{r.version} ·{" "}
-                          {r.status}
+                          {statusText(r.status)}
                         </p>
                       ))}
                     </div>
@@ -1342,4 +1334,9 @@ export function FecTechnicalWorkspace({ enabled }: { enabled: boolean }) {
       )}
     </div>
   );
+}
+
+function statusText(value:string){
+  const labels:Record<string,string>={draft:"Rascunho",needs_changes:"Ajustes solicitados",approved:"Aprovado",submitted:"Em revisão",preparation:"Preparação",fieldwork:"Campo",systematization:"Sistematização",feedback:"Devolutiva",closed:"Encerrado"};
+  return labels[value]??value;
 }

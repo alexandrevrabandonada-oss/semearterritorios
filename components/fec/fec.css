@@ -1,0 +1,18 @@
+.fec-area {background:#f4f7f5;overflow-wrap:anywhere}
+.fec-area :is(button,select,input:not([type=checkbox],[type=radio]),summary){min-height:44px}
+.fec-area :is(button,select,input,textarea){max-width:100%;min-width:0}
+.fec-area :is(input,select,textarea){font-weight:400;color:#203b32}
+.fec-area :is(input,select,textarea):focus-visible,.fec-area :is(a,button,summary):focus-visible{outline:3px solid #a45910;outline-offset:3px}
+.fec-area input[type=file]{background:#f6faf7;border:1px dashed #679580;cursor:pointer}
+.fec-area input::file-selector-button{border:0;border-radius:.4rem;background:#dceee5;color:#144838;padding:.5rem .65rem;margin-right:.5rem;font-weight:600}
+.fec-area summary{cursor:pointer;padding-block:.65rem}
+.fec-area [hidden]{display:none!important}
+.fec-area [aria-current=page]{color:#124735;border-color:#18583e}
+.fec-area button:disabled{cursor:not-allowed}
+@media(max-width:640px){
+ .fec-area :is(input,select,textarea){font-size:16px}
+ .fec-area input[type=file]{font-size:14px}
+ .fec-area button[type=submit]{width:100%}
+ .fec-area nav[aria-label="Seções da trilha técnica"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .fec-area nav[aria-label="Seções da trilha técnica"] button:last-child{grid-column:1/-1}
+}
