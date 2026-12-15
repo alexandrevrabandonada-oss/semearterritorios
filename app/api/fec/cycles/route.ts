@@ -110,20 +110,15 @@ export async function POST(request: NextRequest) {
   const parsed = parseFecCycleCreate(payload, session.userId);
   if (!parsed.ok) return respond({ error: parsed.reason }, 400);
   // RLS exige perfil SEMEAR habilitado, autoria JWT e status draft.
-  const { data, error } = await supabase
-    .from("fec_cycles")
-    .insert(parsed.value)
-    .select(
-      "id,engagement_id,neighborhood_id,owner_id,title,guiding_question,status,created_at",
-    )
-    .single();
-  if (error)
-    return respond(
-      {
-        error:
-          "Ciclo não criado. Verifique seu perfil SEMEAR e a frente FEC.",
-      },
-      403,
-    );
+  // A política SELECT consulta o ciclo por função STABLE. Ler em novo snapshot.
+  const id = crypto.randomUUID();
+  const inserted = await supabase.from("fec_cycles").insert({...parsed.value,id});
+  if(inserted.error) return respond({error:inserted.error.code==="42501"
+    ?"O perfil ou a frente FEC não permite criar este trabalho."
+    :"Não foi possível criar o trabalho. Confira os dados."},inserted.error.code==="42501"?403:409);
+  const {data,error}=await supabase.from("fec_cycles")
+    .select("id,engagement_id,neighborhood_id,owner_id,title,guiding_question,status,created_at")
+    .eq("id",id).eq("owner_id",session.userId).single();
+  if(error||!data)return respond({error:"Trabalho salvo. Atualize a lista antes de tentar novamente."},503);
   return respond({ cycle: data }, 201);
 }

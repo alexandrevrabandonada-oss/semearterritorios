@@ -5,7 +5,7 @@ import {summarizeFecForms} from "@/lib/fec-document-import";
 import {FecShell} from "@/components/fec/fec-shell";
 
 type Cycle={id:string;title:string;engagement_id:string;owner_id:string;status:string;neighborhood_id:string};
-type Catalog={userId:string;permissions:{canSubmit:boolean;canReview:boolean};cycles:Cycle[];neighborhoods:{id:string;name:string}[]};
+type Catalog={scopes:{id:string;title:string;status:string}[];userId:string;permissions:{canSubmit:boolean;canReview:boolean};cycles:Cycle[];neighborhoods:{id:string;name:string}[]};
 type Batch={id:string;cycle_id:string;reference_month:string;created_at:string;owner_id:string;description:string;suggestions?:{warnings?:string[];activities?:{date:string;description:string}[]}};
 type ReportReview={id:string;revision:number;decision:string;reason:string;created_at:string};
 type Document={id:string;source_name:string;kind:string;sha256:string;upload_state:string};
@@ -13,7 +13,7 @@ type Form={id:string;code:string;locality:string;simulated_overlap:boolean|null;
 type Review={id:string;form_id:string;revision:number;decision:string;reason:string;created_at:string};
 type Evidence={id:string;request_review_id:string;form_id:string;field_date:string;method:string;responsible_ref:string;source_ref:string;explanation:string;upload_state:string};
 type Detail={batch:Batch;documents:Document[];forms:Form[];reviews:Review[];responses:Evidence[];reportReviews:ReportReview[];activities:{id:string;activity_date:string;objective:string;status:string}[];activitiesTruncated:boolean};
-const field="w-full rounded-lg border border-stone-300 bg-white p-2 text-sm";
+const field="block min-w-0 max-w-full w-full rounded-lg border border-stone-300 bg-white p-2 text-sm";
 async function requestJson<T>(url:string,options?:RequestInit):Promise<T>{
  const response=await fetch(url,{...options,credentials:"same-origin",cache:"no-store"});
  const json=await response.json();
@@ -56,7 +56,35 @@ export default function FecAcervoPage(){
   }
   setError("");return true;
  }
- useEffect(()=>{requestJson<Catalog>("/api/fec/catalog").then(setCatalog).catch(e=>setError(String(e)));},[]);
+ const [creating,setCreating]=useState(false);
+ const [catalogError,setCatalogError]=useState("");
+ const [consultId,setConsultId]=useState("");
+ const scopes=catalog?.scopes.filter(s=>s.status==="active")??[];
+ const editable=catalog?.cycles.filter(c=>c.owner_id===catalog.userId&&["draft","needs_changes"].includes(c.status)&&scopes.some(s=>s.id===c.engagement_id))??[];
+ function selectCycle(id:string){
+  setCycleId(id);setConsultId(id);setBatches([]);setDetail(null);setCreating(false);
+ }
+ async function loadCatalog(){
+  setCatalogError("");
+  try{setCatalog(await requestJson<Catalog>("/api/fec/catalog"));}
+  catch(e){setCatalogError(e instanceof Error?e.message:"Catálogo indisponível.");}
+ }
+ useEffect(()=>{void loadCatalog();},[]);
+ async function createWork(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  if(busy||!catalog)return;
+  const fields=new FormData(event.currentTarget);
+  setBusy(true);setError("");setInfo("");
+  try{
+   const {cycle}=await requestJson<{cycle:Cycle}>("/api/fec/cycles",{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(fields))
+   });
+   setCatalog({...catalog,cycles:[cycle,...catalog.cycles]});
+   selectCycle(cycle.id);
+   setInfo("Trabalho criado e selecionado. Confira o mês e envie o relatório.");
+  }catch(e){setError(e instanceof Error?e.message:"Falha ao salvar. Atualize a lista antes de repetir.");}
+  finally{setBusy(false);}
+ }
  const activeCycle=useMemo(()=>catalog?.cycles.find(c=>c.id===cycleId),[catalog,cycleId]);
  const current=detail?.forms.find(f=>f.id===selectedForm);
  const currentReview=detail?.reviews.find(r=>r.form_id===selectedForm);
@@ -65,14 +93,14 @@ export default function FecAcervoPage(){
  const isSupervisor=Boolean(catalog?.permissions.canReview&&detail&&detail.batch.owner_id!==catalog.userId);
  async function listBatches(id=cycleId){setError("");setInfo("");try{
   const data=await requestJson<{batches:Batch[]}>(`/api/fec/import-batches?cycleId=${encodeURIComponent(id)}`);
-  setBatches(data.batches);setDetail(null);
+  setBatches(data.batches);setDetail(null);if(!data.batches.length)setInfo("Nenhum relatório recebido para este trabalho.");
  }catch(e){setError(e instanceof Error?e.message:String(e));}}
  async function openBatch(id:string){setBusy(true);setError("");try{
   const data=await requestJson<Detail>(`/api/fec/import-batches?batchId=${encodeURIComponent(id)}`);
   setDetail(data);setSelectedForm(data.forms[0]?.id??"");setReason("");setDecision("proof_requested");
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
  async function upload(event:FormEvent){event.preventDefault();setError("");setInfo("");
-  if(!reportFile||!cycleId){setError("Escolha um ciclo e o relatório principal.");return;}
+  if(!reportFile||!editable.some(c=>c.id===cycleId)||creating){setError("Escolha um ciclo e o relatório principal.");return;}
   if(!validateSelectedFiles([reportFile,questionnairesFile,...attachmentFiles]))return;
   const data=new FormData();data.set("cycleId",cycleId);data.set("month",month);data.set("description",summary);
   data.set("report",reportFile);
@@ -80,7 +108,7 @@ export default function FecAcervoPage(){
   for(const file of attachmentFiles)data.append("attachments",file);
   setBusy(true);try{
    const result=await requestJson<{batchId:string;documentaryForms:number;simulatedExampleOverlaps:number}>("/api/fec/import-batches",{method:"POST",body:data});
-   await listBatches(cycleId);await openBatch(result.batchId);
+   setConsultId(cycleId);await listBatches(cycleId);await openBatch(result.batchId);
    setInfo(`Relatório enviado. ${result.documentaryForms} ficha(s) identificadas e ${result.simulatedExampleOverlaps} alerta(s) para conferência. Nenhum indicador foi atualizado.`);
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
  }
@@ -111,11 +139,24 @@ export default function FecAcervoPage(){
   {info&&<div role="status" className="rounded-lg border border-stone-200 bg-white p-3 text-sm">{info}</div>}
   <section id="enviar" className="rounded-xl border bg-white p-5 space-y-4">
    <h2 className="text-lg font-bold">1. Enviar relatório</h2>
+   {catalogError?<p role="alert">{catalogError}</p>:!catalog&&<p role="status">Carregando trabalhos…</p>}
+   {catalog&&(!scopes.length||!catalog.neighborhoods.length)?<p role="alert">Falta uma frente ativa ou um bairro disponível. Consulte a coordenação FEC.</p>:catalog&&<>
+    {editable.length>0?<label className="block text-sm font-semibold">Território e trabalho
+     <select className={field} value={cycleId} disabled={busy} onChange={e=>selectCycle(e.target.value)}>
+      <option value="">Escolha um trabalho seu</option>{editable.map(c=><option key={c.id} value={c.id}>{catalog.neighborhoods.find(n=>n.id===c.neighborhood_id)?.name} · {c.title}</option>)}
+     </select></label>:<p className="text-sm" role="status">Você ainda não tem um trabalho em rascunho ou em ajuste. Crie um abaixo para enviar seu relatório.</p>}
+    {!!editable.length&&<button type="button" className="underline" disabled={busy} onClick={()=>setCreating(!creating)}>{creating?"Voltar aos trabalhos existentes":"Criar outro trabalho"}</button>}
+    {(creating||!editable.length)&&<form onSubmit={createWork} className="rounded-lg border p-3 space-y-3 text-sm">
+     <h3 className="font-semibold">Novo trabalho FEC</h3>
+     {scopes.length===1?<input type="hidden" name="engagementId" value={scopes[0].id}/>:<label className="block">Frente FEC<select required className={field} name="engagementId"><option value="">Escolha a frente</option>{scopes.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select></label>}
+     <label className="block">Bairro de referência<select name="neighborhoodId" required className={field}><option value="">Escolha o bairro</option>{catalog.neighborhoods.map(n=><option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
+     <label className="block">Título do trabalho<input name="title" required maxLength={180} className={field}/></label>
+     <label className="block">Pergunta orientadora<input name="guidingQuestion" required maxLength={2000} className={field} placeholder="O que queremos entender neste território?"/></label>
+     <button disabled={busy} className="rounded-lg bg-semear-green text-white px-4 py-3">Criar e selecionar trabalho</button>
+    </form>}
+   </>}
+   <button type="button" className="text-sm underline" disabled={busy} onClick={()=>void loadCatalog()}>Atualizar lista de trabalhos</button>
    <form onSubmit={upload} className="space-y-4">
-    <label className="block text-sm font-semibold">Território e trabalho
-     <select className={field} value={cycleId} onChange={e=>{setCycleId(e.target.value);setBatches([]);setDetail(null);}} required>
-      <option value="">Selecione</option>{catalog?.cycles.map(c=><option key={c.id} value={c.id}>{catalog.neighborhoods.find(n=>n.id===c.neighborhood_id)?.name??"Território"} · {c.title}</option>)}
-     </select></label>
     <label className="block text-sm font-semibold">Mês de referência
      <input className={field} type="month" value={month} onChange={e=>setMonth(e.target.value)} required/></label>
     <label className="block text-sm font-semibold">Resumo do trabalho
@@ -131,15 +172,19 @@ export default function FecAcervoPage(){
     {attachmentFiles.length>0&&<p className="text-xs text-stone-600">Anexos selecionados: {attachmentFiles.map(file=>file.name).join(", ")}</p>}
     <p className="text-xs text-stone-600">Limite total: 4 MB por envio. Anexos complementares ficam privados e não são extraídos automaticamente.</p>
     <div className="flex gap-3 flex-wrap">
-     <button type="submit" disabled={busy||!activeCycle||!reportFile} className="rounded-lg bg-semear-green px-4 py-2 text-white font-semibold disabled:opacity-50">{busy?"Enviando…":"Enviar relatório"}</button>
+     <button type="submit" disabled={busy||creating||!activeCycle||!editable.some(c=>c.id===cycleId)||!reportFile} className="rounded-lg bg-semear-green px-4 py-2 text-white font-semibold disabled:opacity-50">{busy?"Enviando…":"Enviar relatório"}</button>
 
     </div>
    </form>
    <p className="text-xs text-stone-600">Você não precisa cadastrar fichas individualmente. O conteúdo extraído será apresentado para conferência.</p>
   </section>
-  <section id="conferir" className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-bold">2. Conferir relatório</h2><p className="text-sm">Selecione o território acima e consulte os relatórios.</p><button type="button" disabled={!cycleId||busy} onClick={()=>listBatches()} className="rounded-lg border px-4 py-2 disabled:opacity-50">Ver relatórios</button>
+  <section id="conferir" className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-bold">2. Conferir relatório</h2><p className="text-sm">Consulte também trabalhos de outros profissionais para revisão.</p>
+   {catalog&&catalog.cycles.length>0?<label className="block text-sm">Trabalho para consulta<select className={field} value={consultId} disabled={busy} onChange={e=>{setConsultId(e.target.value);setBatches([]);setDetail(null);}}>
+    <option value="">Escolha o trabalho</option>{catalog.cycles.map(c=><option key={c.id} value={c.id}>{catalog.neighborhoods.find(n=>n.id===c.neighborhood_id)?.name} · {c.title}</option>)}</select></label>:catalog&&<p>Nenhum trabalho disponível para consulta.</p>}
+   <button type="button" disabled={!consultId||busy} onClick={()=>listBatches(consultId)} className="rounded-lg border px-4 py-2 disabled:opacity-50">Ver relatórios</button>
    {batches.map(b=><button key={b.id} type="button" onClick={()=>openBatch(b.id)} className="block w-full rounded-lg border p-3 text-left text-sm hover:bg-stone-50"><strong>{b.reference_month.slice(0,7)}</strong> · recebido em {new Date(b.created_at).toLocaleDateString("pt-BR")} · <span className="underline">abrir conferência</span></button>)}
   </section>
+  {!detail&&<p id="finalizar" className="text-sm">Para finalizar a análise, abra um relatório na etapa 2. A revisão exige outro profissional.</p>}
   {detail&&<section id="finalizar" className="rounded-xl border bg-white p-5 space-y-4"><h2 className="font-bold text-lg">3. Finalizar análise</h2>
    <p className="text-sm"><strong>Resumo:</strong> {detail.batch.description||"Não informado"}</p>
    <div className="space-y-2">{detail.documents.map(d=><button key={d.id} type="button" disabled={d.upload_state!=="uploaded"} onClick={()=>openOriginal(d.id)} className="block underline disabled:opacity-50">Abrir {d.source_name}</button>)}</div>
